@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>廠商物料系統 v2 正式雲端版</title>
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=material-detail-2">
 </head>
 <body>
   <section class="login-shell" id="loginView">
@@ -160,23 +160,21 @@
           <h3>廠商聯絡資訊</h3>
           <div class="form-grid">
             <label>廠商名稱<input id="supplierName"></label>
+            <label>廠商分類<input id="supplierGroup" list="supplierGroupOptions" placeholder="一般廠商"><datalist id="supplierGroupOptions"></datalist></label>
+            <label>公司電話<input id="supplierPhone" type="tel"></label>
+            <label>公司傳真<input id="supplierFax" type="tel"></label>
             <label>聯絡人<input id="supplierContact"></label>
-            <label>電話<input id="supplierPhone"></label>
-            <label>傳真<input id="supplierFax"></label>
-            <label>Email<input id="supplierEmail"></label>
+            <label>手機<input id="supplierMobile" type="tel"></label>
+            <label>信箱<input id="supplierEmail" type="email"></label>
             <label>地址<input id="supplierAddress"></label>
-            <label>付款條件<input id="supplierTerms"></label>
-            <label>交期<input id="supplierLeadTime"></label>
             <label class="wide-field">備註<input id="supplierNote"></label>
           </div>
           <div class="inline-actions"><button class="primary" id="saveSupplierBtn">儲存廠商</button></div>
         </section>
-        <div class="table-wrap">
-          <table>
-            <thead><tr><th>廠商</th><th>聯絡人</th><th>電話</th><th>傳真</th><th>Email</th><th>地址</th><th>付款條件</th><th>交期</th><th>備註</th></tr></thead>
-            <tbody id="supplierRows"></tbody>
-          </table>
-        </div>
+        <label class="supplier-card-search">搜尋廠商
+          <input id="supplierSearch" type="search" placeholder="輸入廠商名稱的關鍵字">
+        </label>
+        <div class="supplier-card-grid" id="supplierRows" aria-label="廠商列表"></div>
       </section>
 
       <section class="view" id="settingsView">
@@ -381,6 +379,7 @@
         <input id="editItemId" type="hidden">
         <label>廠商<select id="editSupplier"></select></label>
         <label id="customSupplierField">新增廠商<input id="editSupplierCustom"></label>
+        <label id="customSupplierGroupField" style="display:none">廠商分類<select id="editSupplierGroup"></select></label>
         <label>品類<select id="editCategory"></select></label>
         <label id="customCategoryField">新品類<input id="editCategoryCustom"></label>
         <label>選擇既有材料名稱<select id="editProduct"></select></label>
@@ -419,6 +418,6 @@
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
   <script src="data.js"></script>
-  <script src="app.js"></script>
+  <script src="app.js?v=material-detail-3"></script>
 </body>
 </html>

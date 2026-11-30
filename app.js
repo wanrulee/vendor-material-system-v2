@@ -57,9 +57,10 @@ let documentRows = [
 ];
 const ENABLE_ERP_CURSOR = false;
 
-const SUPPLIER_GROUPS = {
-  "電纜線廠商": ["伸泰國際", "阿同", "裕泰", "興中"],
-};
+const DEFAULT_WIRE_SUPPLIERS = ["伸泰國際", "阿同", "裕泰", "興中"];
+const WIRE_GROUP = "電纜線廠商";
+const SUPPLIER_CATEGORY_KEY = LOCAL_STORAGE_KEY + "-supplier-categories";
+let draggedSupplier = "";
 
 const $ = (id) => document.getElementById(id);
 const today = new Date().toISOString().slice(0, 10);
@@ -82,7 +83,13 @@ function bindEvents() {
   $("loginForm").addEventListener("submit", login);
   $("logoutBtn").addEventListener("click", logout);
   $("refreshBtn").addEventListener("click", loadCloudData);
-  $("newItemBtn").addEventListener("click", () => openItemDialog());
+  $("newItemBtn").addEventListener("click", () => {
+    if (activeView === "suppliers") {
+      openNewSupplierForm();
+      return;
+    }
+    openItemDialog();
+  });
   $("dashboardNewItemBtn").addEventListener("click", () => openItemDialog());
   $("saveItemBtn").addEventListener("click", saveItemFromDialog);
   $("deleteItemBtn").addEventListener("click", deleteEditingItem);
@@ -121,6 +128,7 @@ function bindEvents() {
     renderItems();
   }));
   $("saveSupplierBtn").addEventListener("click", saveSupplier);
+  $("supplierSearch").addEventListener("input", renderSuppliers);
   $("downloadCsvBtn").addEventListener("click", exportCsv);
   $("seedDataBtn").addEventListener("click", seedInitialData);
   $("excelImportBtn").addEventListener("click", () => $("excelImportInput").click());
@@ -327,6 +335,8 @@ function normalizeLocalSupplier(supplier) {
     contact: supplier.contact || "",
     phone: supplier.phone || "",
     fax: supplier.fax || "",
+    mobile: supplier.mobile || "",
+    group: supplier.group || "",
     email: supplier.email || "",
     address: supplier.address || "",
     terms: supplier.terms || "",
@@ -378,6 +388,7 @@ function switchView(view) {
   document.querySelectorAll(".view").forEach((v) => v.classList.remove("active"));
   $(`${view}View`).classList.add("active");
   $("viewTitle").textContent = titleMap[view];
+  $("newItemBtn").textContent = view === "suppliers" ? "新增廠商" : "新增材料";
   renderForView(view);
   if (ENABLE_ERP_CURSOR) focusViewStart(view);
 }
@@ -385,6 +396,14 @@ function switchView(view) {
 function openViewFromNavigation(view) {
   if (view === "items") resetMaterialFilters();
   switchView(view);
+}
+
+function openNewSupplierForm(group = "") {
+  if (activeView !== "suppliers") switchView("suppliers");
+  const nameField = $("supplierName");
+  nameField.closest(".form-grid").querySelectorAll("input").forEach((field) => { field.value = ""; });
+  $("supplierGroup").value = group;
+  nameField.focus();
 }
 
 function resetMaterialFilters() {
@@ -527,6 +546,8 @@ async function saveDocumentSupplier() {
     contact: documentField("documentContact"),
     phone: documentField("documentPartyPhone"),
     fax: documentField("documentPartyFax"),
+    mobile: existing?.mobile || "",
+    group: existing?.group || "",
     email: existing?.email || "",
     address: existing?.address || "",
     terms: existing?.terms || "",
@@ -538,6 +559,7 @@ async function saveDocumentSupplier() {
     const localSupplier = normalizeLocalSupplier({
       id: existing?.id,
       ...fromDbSupplier({ id: existing?.id, ...supplier }),
+      mobile: existing?.mobile || "",
     });
     state.suppliers = existing
       ? state.suppliers.map((row) => row.id === existing.id ? localSupplier : row)
@@ -702,6 +724,29 @@ function searchResultScore(item, query) {
   return 4;
 }
 
+function renderItemsAtCurrentScroll() {
+  const view = $("itemsView");
+  const selectors = ["#itemTableWrap", ".material-group-list", ".product-chip-row", ".search-result-table-wrap", ".category-scroll-list", ".wire-comparison-table-wrap"];
+  const tables = [...view.querySelectorAll(".erp-table-wrap")].map((table) => [table.scrollLeft, table.scrollTop]);
+  const positions = selectors.map((selector) => {
+    const element = view.querySelector(selector);
+    return [selector, element?.scrollLeft || 0, element?.scrollTop || 0];
+  });
+  const page = [window.scrollX, window.scrollY];
+  const main = view.closest(".main");
+  const mainPosition = [main?.scrollLeft || 0, main?.scrollTop || 0];
+  renderItems();
+  view.querySelectorAll(".erp-table-wrap").forEach((table, index) => {
+    const [left, top] = tables[index] || [0, 0];
+    table.scrollTo({ left, top, behavior: "instant" });
+  });
+  for (const [selector, left, top] of positions) {
+    view.querySelector(selector)?.scrollTo({ left, top, behavior: "instant" });
+  }
+  main?.scrollTo({ left: mainPosition[0], top: mainPosition[1], behavior: "instant" });
+  window.scrollTo({ left: page[0], top: page[1], behavior: "instant" });
+}
+
 function renderItems() {
   const canSort = canManualSort();
   const items = getFilteredItems();
@@ -742,11 +787,11 @@ function renderItems() {
     if (event.target.closest("button")) return;
     comparisonDetailItemId = null;
     selectedItemId = row.dataset.selectItem;
-    renderItems();
+    renderItemsAtCurrentScroll();
   }));
   document.querySelectorAll("[data-comparison-item]").forEach((row) => row.addEventListener("click", () => {
     comparisonDetailItemId = row.dataset.comparisonItem;
-    renderItems();
+    renderItemsAtCurrentScroll();
   }));
   document.querySelectorAll("[data-back-suppliers]").forEach((button) => button.addEventListener("click", backToSupplierFolders));
   document.querySelectorAll("[data-pick-category]").forEach((button) => button.addEventListener("click", () => {
@@ -831,6 +876,7 @@ function renderSearchScopeButton() {
 }
 
 function renderSupplierFolders() {
+  const SUPPLIER_GROUPS = Object.fromEntries(supplierGroupNames().map((group) => [group, supplierNames().filter((name) => supplierGroupFor(name) === group)]));
   const q = $("itemSearch").value.trim().toLowerCase();
   const groupedNames = new Set(Object.values(SUPPLIER_GROUPS).flat());
   const names = activeSupplierGroup
@@ -843,49 +889,31 @@ function renderSupplierFolders() {
     const productCount = new Set(items.map((item) => item.product).filter(Boolean)).size;
     const pendingCount = items.filter((item) => item.priceStatus === "待詢價").length;
     const latestDate = items.map((item) => item.sourceDate).filter(Boolean).sort().at(-1) || "未填日期";
-    return { name, itemCount: items.length, categoryCount, productCount, pendingCount, latestDate, visible: !q || hay.includes(q) };
+    return { name, itemCount: items.length, categoryCount, productCount, pendingCount, latestDate, visible: !q || name.toLowerCase().includes(q) || hay.includes(q) };
   }).filter((folder) => folder.visible);
-  const groupFolders = activeSupplierGroup ? [] : Object.entries(SUPPLIER_GROUPS).map(([name, members]) => {
-    const items = state.items.filter((item) => members.includes(item.supplier));
-    const hay = items.map((item) => `${item.supplier} ${item.category} ${item.product} ${item.spec}`).join(" ").toLowerCase();
-    return {
-      name,
-      supplierCount: new Set(items.map((item) => item.supplier)).size,
-      itemCount: items.length,
-      visible: items.length && (!q || hay.includes(q) || name.includes(q)),
-    };
-  }).filter((group) => group.visible);
+  const categories = [["", supplierNames().length - groupedNames.size], ...Object.entries(SUPPLIER_GROUPS).map(([name, members]) => [name, members.length])];
   return `
     <section class="supplier-folder-view">
-      ${activeSupplierGroup ? `
-        <div class="material-breadcrumb">
-          <button class="back-folder-btn" data-back-root-suppliers type="button">← 回全部廠商</button>
-          <span>材料主檔</span><strong>${esc(activeSupplierGroup)}</strong>
-        </div>` : ""}
-      <div class="material-guide">
-        <div><strong>1</strong><span>${activeSupplierGroup ? "選電線廠商" : "選廠商類型"}</span></div>
-        <div><strong>2</strong><span>選品類 / 材料名稱</span></div>
-        <div><strong>3</strong><span>看最新單價報價</span></div>
-      </div>
       <div class="supplier-folder-head">
-        <div>
-          <strong>${esc(activeSupplierGroup || "廠商資料夾")}</strong>
-          <p>${activeSupplierGroup ? "請選擇電線廠商，再依電線種類與規格查價。" : "先選廠商資料夾；電線請進入電線廠商資料夾。"}</p>
-        </div>
-        <span>${activeSupplierGroup ? `${folders.length} 間電線廠商` : `${folders.length + groupFolders.length} 個資料夾`}</span>
+        <strong>廠商資料夾</strong>
+        ${!state.profile ? "" : `<div class="supplier-category-actions">
+          <button class="primary" data-new-folder-supplier type="button">新增廠商</button>
+        </div>`}
       </div>
-      <div class="supplier-folder-grid">
-        ${groupFolders.map((group) => `
-          <button class="supplier-folder supplier-group-folder" data-open-supplier-group="${esc(group.name)}" type="button">
-            <span class="folder-icon">▣</span>
-            <strong>${esc(group.name)}</strong>
-            <small>${group.supplierCount} 間廠商集中管理</small>
-            <div class="folder-stats"><span>${group.itemCount} 筆電線價格</span></div>
-            <em>開啟廠商清單</em>
-          </button>
+      <nav class="supplier-drop-targets" aria-label="廠商分類">
+        ${categories.map(([name, count]) => `
+          <div class="supplier-category-tab">
+            <button class="ghost supplier-drop-target" type="button" aria-pressed="${name === activeSupplierGroup}"
+              data-supplier-drop="${esc(name)}" data-open-supplier-group="${esc(name)}">
+              ${esc(name || "一般廠商")} <small>${count} 間</small>
+            </button>
+          </div>
         `).join("")}
+      </nav>
+      <div class="supplier-folder-grid">
         ${folders.map((folder) => `
-          <button class="supplier-folder" data-open-supplier="${esc(folder.name)}" type="button">
+          <div class="supplier-folder-entry">
+          <button class="supplier-folder" data-open-supplier="${esc(folder.name)}" draggable="${Boolean(state.profile)}" type="button">
             <span class="folder-icon">▣</span>
             <strong>${esc(folder.name)}</strong>
             <small>最近價格日期：${esc(folder.latestDate)}</small>
@@ -897,13 +925,22 @@ function renderSupplierFolders() {
             </div>
             <em>開啟廠商材料</em>
           </button>
-        `).join("") || `<div class="empty-card muted">找不到符合的廠商或材料，請換一個關鍵字。</div>`}
+          ${!state.profile ? "" : `<details class="supplier-folder-menu">
+            <summary aria-label="移動 ${esc(folder.name)}">⋯</summary>
+            <div>
+              ${[...supplierGroupNames(), ""].filter((group) => group !== activeSupplierGroup).map((group) => `<button type="button" data-move-supplier="${esc(folder.name)}" data-target-group="${esc(group)}">移到${esc(group || "一般廠商")}</button>`).join("")}
+            </div>
+          </details>`}
+          </div>
+        `).join("")}
+        ${folders.length ? "" : '<div class="empty-card muted">沒有符合的廠商</div>'}
       </div>
     </section>
   `;
 }
 
 function bindSupplierFolders() {
+  document.querySelector("[data-new-folder-supplier]")?.addEventListener("click", () => openNewSupplierForm(activeSupplierGroup));
   document.querySelectorAll("[data-open-supplier-group]").forEach((button) => button.addEventListener("click", () => {
     activeSupplierGroup = button.dataset.openSupplierGroup;
     renderItems();
@@ -911,6 +948,40 @@ function bindSupplierFolders() {
   document.querySelectorAll("[data-back-root-suppliers]").forEach((button) => button.addEventListener("click", () => {
     activeSupplierGroup = "";
     renderItems();
+  }));
+  document.querySelectorAll('[data-open-supplier][draggable="true"]').forEach((button) => {
+    button.addEventListener("dragstart", (event) => {
+      draggedSupplier = button.dataset.openSupplier;
+      event.dataTransfer.setData("text/plain", draggedSupplier);
+      event.dataTransfer.effectAllowed = "move";
+      button.classList.add("supplier-dragging");
+    });
+    button.addEventListener("dragend", () => {
+      draggedSupplier = "";
+      button.classList.remove("supplier-dragging");
+      document.querySelectorAll(".supplier-drop-active").forEach((folder) => folder.classList.remove("supplier-drop-active"));
+    });
+  });
+  document.querySelectorAll("[data-supplier-drop]").forEach((folder) => {
+    folder.addEventListener("dragover", (event) => {
+      if (!draggedSupplier) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "move";
+      folder.classList.add("supplier-drop-active");
+    });
+    folder.addEventListener("dragleave", (event) => {
+      if (!folder.contains(event.relatedTarget)) folder.classList.remove("supplier-drop-active");
+    });
+    folder.addEventListener("drop", (event) => {
+      if (!draggedSupplier) return;
+      event.preventDefault();
+      const name = draggedSupplier;
+      draggedSupplier = "";
+      moveSupplierGroup(name, folder.dataset.supplierDrop);
+    });
+  });
+  document.querySelectorAll("[data-move-supplier]").forEach((button) => button.addEventListener("click", () => {
+    moveSupplierGroup(button.dataset.moveSupplier, button.dataset.targetGroup);
   }));
   document.querySelectorAll("[data-open-supplier]").forEach((button) => button.addEventListener("click", () => {
     $("supplierFilter").value = button.dataset.openSupplier;
@@ -924,7 +995,7 @@ function bindSupplierFolders() {
 
 function backToSupplierFolders() {
   const supplier = $("supplierFilter").value;
-  const returnToGroup = Object.entries(SUPPLIER_GROUPS).find(([, members]) => members.includes(supplier))?.[0] || "";
+  const returnToGroup = supplierGroupFor(supplier);
   selectedItemId = null;
   searchAllSuppliers = false;
   $("supplierFilter").value = "";
@@ -1028,7 +1099,7 @@ function renderMaterialGroups(items, canSort) {
       <div class="erp-table-wrap compact-table">
         <table class="erp-table material-spec-table">
           <thead>
-            <tr><th>規格</th><th>材料編號</th><th>單位</th><th class="price-heading">最新單價</th><th>價格日期</th><th class="price-heading">最高價格</th><th></th></tr>
+            <tr><th>材料編號</th><th>規格</th><th>單位</th><th class="price-heading">最新單價</th><th>價格日期</th><th class="price-heading">最高價格</th><th></th></tr>
           </thead>
           <tbody>${renderSupplierWorkspaceRows(group.items, canSort)}</tbody>
         </table>
@@ -1054,8 +1125,8 @@ function groupItemsByCategoryProduct(items) {
 function renderSupplierWorkspaceRows(items, canSort) {
   return items.map((i, index, list) => `
     <tr class="${i.id === selectedItemId ? "selected" : ""}" data-select-item="${i.id}" tabindex="0" aria-selected="${i.id === selectedItemId ? "true" : "false"}">
-      <td class="erp-spec">${esc(i.spec || "未填規格")}</td>
       <td>${esc(i.materialCode || "")}</td>
+      <td class="erp-spec">${esc(i.spec || "未填規格")}</td>
       <td>${esc(i.unit || "")}</td>
       <td class="price-cell">${priceValue(i.latestPrice) || `<span class="muted">未填</span>`}</td>
       <td>${esc(i.sourceDate || "未填")}</td>
@@ -1643,18 +1714,58 @@ function renderErpDetail(item) {
       ${detailRow("品類", item.category)}
       ${detailRow("材料編號", item.materialCode)}
       ${detailRow("台塑材料名稱", item.tpcName)}
-      ${detailRow("原始品名", item.originalName)}
-      ${detailRow("來源檔案", item.sourceFile)}
       ${detailRow("單位", item.unit)}
+      ${detailRow("原始品名", item.originalName)}
       ${detailRow("備註", item.note)}
+      ${detailRow("來源檔案", item.sourceFile)}
     </dl>
     ${renderWireSupplierComparison(item)}
     <button class="primary detail-edit-btn" data-edit="${item.id}">編輯這筆材料</button>
   `;
 }
 
+function supplierGroupFor(name) {
+  const group = state.suppliers.find((supplier) => supplier.name === name)?.group;
+  if (group === "general") return "";
+  if (group === "wire" || (!group && DEFAULT_WIRE_SUPPLIERS.includes(name))) return WIRE_GROUP;
+  return group || "";
+}
+
+function storedSupplierCategories() {
+  if (USE_CLOUD) return [];
+  try {
+    return JSON.parse(localStorage.getItem(SUPPLIER_CATEGORY_KEY) || "[]");
+  } catch {
+    return [];
+  }
+}
+
+function supplierGroupNames() {
+  return [...new Set([WIRE_GROUP, ...storedSupplierCategories(), ...supplierNames().map(supplierGroupFor).filter(Boolean)])];
+}
+
+async function moveSupplierGroup(name, group) {
+  if (supplierGroupFor(name) === group) return;
+  if (!supplierNames().includes(name) || !["", WIRE_GROUP].includes(group)) return;
+  const supplier = state.suppliers.find((row) => row.name === name);
+  const value = group || "general";
+  if (USE_CLOUD) {
+    const result = supplier ? await db.from("suppliers").update({ supplier_group: value }).eq("id", supplier.id)
+      : await db.from("suppliers").insert({ name, supplier_group: value });
+    if (result.error) return throwError(result.error);
+    await loadCloudData();
+  } else {
+    if (supplier) supplier.group = value;
+    else state.suppliers.push(normalizeLocalSupplier({ name, group: value }));
+    saveLocalData();
+  }
+  $("itemSearch").value = "";
+  activeSupplierGroup = group;
+  renderItems();
+}
+
 function isWireSupplier(name) {
-  return SUPPLIER_GROUPS["電纜線廠商"].includes(name);
+  return supplierGroupFor(name) === WIRE_GROUP;
 }
 
 function wireComparisonKey(item) {
@@ -1850,9 +1961,20 @@ function priceValue(value) {
 }
 
 function renderSuppliers() {
-  $("supplierRows").innerHTML = state.suppliers.map((s) => `
-    <tr class="clickable-row" data-supplier-row="${esc(s.name)}" tabindex="0"><td>${esc(s.name)}</td><td>${esc(s.contact)}</td><td>${esc(s.phone)}</td><td>${esc(s.fax)}</td><td>${esc(s.email)}</td><td>${esc(s.address)}</td><td>${esc(s.terms)}</td><td>${esc(s.leadTime)}</td><td>${esc(s.note)}</td></tr>
-  `).join("");
+  $("supplierGroupOptions").innerHTML = supplierGroupNames().map((group) => `<option value="${esc(group)}"></option>`).join("");
+  const keyword = $("supplierSearch").value.trim().normalize("NFKC").toLowerCase();
+  const matches = state.suppliers.filter((s) => s.name.normalize("NFKC").toLowerCase().includes(keyword));
+  $("supplierRows").innerHTML = matches.map((s) => {
+    const fields = [
+      ["聯絡人", s.contact], ["公司電話", s.phone], ["手機", s.mobile],
+      ["公司傳真", s.fax], ["信箱", s.email], ["地址", s.address], ["備註", s.note],
+    ].filter(([, value]) => value);
+    return `
+      <article class="supplier-contact-card">
+        <header><h3>${esc(s.name)}</h3><button type="button" class="ghost" data-supplier-row="${esc(s.name)}" aria-label="編輯 ${esc(s.name)}">編輯</button></header>
+        ${fields.length ? `<dl>${fields.map(([label, value]) => `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl>` : '<p class="muted">尚未填寫聯絡資料</p>'}
+      </article>`;
+  }).join("") || `<p class="muted">${keyword ? "找不到符合的廠商" : "尚無廠商資料"}</p>`;
   document.querySelectorAll("[data-supplier-row]").forEach((row) => row.addEventListener("click", () => editSupplier(row.dataset.supplierRow)));
   restoreKeyboardCursor();
 }
@@ -1867,6 +1989,9 @@ function openItemDialog(itemId = null) {
   };
   $("itemDialogTitle").textContent = itemId ? "編輯材料" : "新增材料";
   $("editItemId").value = item.id || "";
+  $("editSupplierGroup").innerHTML = '<option value="general">一般廠商</option>' +
+    supplierGroupNames().map((group) => `<option value="${esc(group)}">${esc(group)}</option>`).join("");
+  $("editSupplierGroup").value = activeView === "items" && activeSupplierGroup ? activeSupplierGroup : "general";
   setSupplierField(item.supplier);
   setCategoryField(item.category);
   setProductField(item.product);
@@ -1905,7 +2030,12 @@ async function saveItemFromDialog(event) {
     hidden_stock: true,
     sort_order: oldItem?.sortOrder ?? nextSortOrder(selectedSupplierName(), selectedCategoryName(), selectedProductName()),
   };
-  ensureSupplierRecord(item.supplier_name);
+  const newSupplierGroup = $("editSupplier").value === "__custom__"
+    ? $("editSupplierGroup").value : "";
+  if (USE_CLOUD && item.supplier_name && !state.suppliers.some((row) => row.name === item.supplier_name)) {
+    const { error } = await db.from("suppliers").upsert({ name: item.supplier_name, ...(newSupplierGroup ? { supplier_group: newSupplierGroup } : {}) }, { onConflict: "name", ignoreDuplicates: true });
+    if (error) return throwError(error);
+  } else if (!USE_CLOUD) ensureSupplierRecord(item.supplier_name, newSupplierGroup);
   if (!USE_CLOUD) {
     const savedItem = {
       id: targetItemId || makeLocalId("mat"),
@@ -1974,18 +2104,20 @@ async function saveSupplier() {
     contact: $("supplierContact").value.trim(),
     phone: $("supplierPhone").value.trim(),
     fax: $("supplierFax").value.trim(),
+    mobile: $("supplierMobile").value.trim(),
     email: $("supplierEmail").value.trim(),
     address: $("supplierAddress").value.trim(),
-    terms: $("supplierTerms").value.trim(),
-    lead_time: $("supplierLeadTime").value.trim(),
     note: $("supplierNote").value.trim(),
   };
   if (!supplier.name) return;
   const existing = state.suppliers.find((s) => s.name === supplier.name);
+  if (USE_CLOUD && !supplier.mobile && !existing?.mobile) delete supplier.mobile;
+  if (USE_CLOUD) supplier.supplier_group = $("supplierGroup").value.trim() || "general";
   if (!USE_CLOUD) {
     const localSupplier = normalizeLocalSupplier({
       id: existing?.id,
-      ...fromDbSupplier({ id: existing?.id, ...supplier }),
+      ...fromDbSupplier({ ...supplier, terms: existing?.terms, lead_time: existing?.leadTime }),
+      id: existing?.id,
     });
     state.suppliers = existing
       ? state.suppliers.map((row) => row.id === existing.id ? localSupplier : row)
@@ -2011,8 +2143,8 @@ function editSupplier(name) {
   $("supplierFax").value = supplier.fax || "";
   $("supplierEmail").value = supplier.email || "";
   $("supplierAddress").value = supplier.address || "";
-  $("supplierTerms").value = supplier.terms || "";
-  $("supplierLeadTime").value = supplier.leadTime || "";
+  $("supplierMobile").value = supplier.mobile || "";
+  $("supplierGroup").value = supplierGroupFor(name);
   $("supplierNote").value = supplier.note || "";
   $("supplierName").focus();
 }
@@ -2032,7 +2164,7 @@ async function seedInitialData() {
   let inserted = 0;
   let updated = 0;
   for (const batch of chunks(supplierRows, 100)) {
-    const { error } = await db.from("suppliers").upsert(batch, { onConflict: "name" });
+    const { error } = await db.from("suppliers").upsert(batch, { onConflict: "name", ignoreDuplicates: true });
     if (error) return throwError(error);
   }
   for (const [index, item] of seedItems.entries()) {
@@ -2305,7 +2437,7 @@ async function confirmExcelImport() {
     return;
   }
   for (const batch of chunks(supplierRows, 100)) {
-    const { error } = await db.from("suppliers").upsert(batch, { onConflict: "name" });
+    const { error } = await db.from("suppliers").upsert(batch, { onConflict: "name", ignoreDuplicates: true });
     if (error) return throwError(error);
   }
   for (const [index, row] of pendingImportRows.entries()) {
@@ -2557,6 +2689,8 @@ function fromDbSupplier(row) {
     contact: row.contact || "",
     phone: row.phone || "",
     fax: row.fax || "",
+    mobile: row.mobile || "",
+    group: row.supplier_group || "",
     email: row.email || "",
     address: row.address || "",
     terms: row.terms || "",
@@ -2702,6 +2836,7 @@ function selectedProductName() {
 function toggleCustomSupplierField() {
   const isCustom = $("editSupplier").value === "__custom__";
   $("customSupplierField").style.display = isCustom ? "block" : "none";
+  $("customSupplierGroupField").style.display = isCustom ? "block" : "none";
   if (isCustom) $("editSupplierCustom").focus();
 }
 
@@ -2717,9 +2852,9 @@ function syncProductNameFromSelect() {
   $("editProductName").focus();
 }
 
-function ensureSupplierRecord(name) {
+function ensureSupplierRecord(name, group = "") {
   if (!name || state.suppliers.some((supplier) => supplier.name === name)) return;
-  state.suppliers.push({ name, contact: "", phone: "", fax: "", email: "", address: "", terms: "", leadTime: "", note: "" });
+  state.suppliers.push(normalizeLocalSupplier({ name, group }));
   if (!USE_CLOUD) {
     state.suppliers.sort((a, b) => compareText(a.name, b.name));
     saveLocalData();
