@@ -40,6 +40,12 @@ button {
   min-height: 100vh;
 }
 
+.app.sidebar-collapsed { grid-template-columns: minmax(0, 1fr); }
+.sidebar[hidden] { display: none; }
+#sidebarToggle { width: 32px; height: 32px; padding: 0; }
+#appSidebar #sidebarToggle { margin-left: auto; align-self: flex-start; flex: 0 0 32px; background: transparent; border-color: transparent; color: #fff; font-size: 22px; }
+#sidebarToggleDock:not(:empty) { display: inline-block; margin-bottom: 6px; }
+
 .sidebar {
   background: var(--nav);
   color: #fff;
@@ -1220,6 +1226,7 @@ textarea {
 
 .material-group-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
@@ -1233,6 +1240,16 @@ textarea {
   display: grid;
   gap: 3px;
   min-width: 0;
+}
+
+.material-group-head .inline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 0;
+}
+
+.material-group > [data-category-rename] {
+  padding: 8px 12px;
 }
 
 .material-group-head span {
@@ -1456,6 +1473,9 @@ textarea {
   overflow-x: auto;
   border: 1px solid var(--line);
 }
+
+.wire-comparison-date { display: block; margin-top: 3px; color: var(--muted); font-weight: normal; white-space: nowrap; }
+.material-save-notice:not(:empty) { position: fixed; bottom: 16px; right: 16px; z-index: 10; padding: 8px 14px; border-radius: 6px; background: #155d53; color: #fff; }
 
 .wire-comparison-table {
   width: 100%;

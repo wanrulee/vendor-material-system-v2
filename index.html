@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>廠商物料系統 v2 正式雲端版</title>
-  <link rel="stylesheet" href="style.css?v=material-detail-2">
+  <link rel="stylesheet" href="style.css?v=sidebar-collapse-5">
 </head>
 <body>
   <section class="login-shell" id="loginView">
@@ -24,19 +24,19 @@
   </section>
 
   <div class="app hidden" id="appShell">
-    <aside class="sidebar">
+    <aside class="sidebar" id="appSidebar">
       <div class="brand">
         <div class="brand-mark">材</div>
         <div>
           <h1>廠商物料系統</h1>
           <p>v2 正式雲端版</p>
         </div>
+        <button class="ghost" id="sidebarToggle" type="button" aria-controls="appSidebar" aria-expanded="true" aria-label="收起選單" title="收起選單">−</button>
       </div>
       <nav class="nav" aria-label="主選單">
         <button class="nav-item active" data-view="dashboard">總覽</button>
         <button class="nav-item" data-view="items">材料主檔</button>
         <button class="nav-item" data-view="suppliers">廠商資料</button>
-        <button class="nav-item" data-view="documents">單據製作</button>
         <button class="nav-item" data-view="settings">資料工具</button>
         <button class="nav-item" data-view="help">使用說明</button>
       </nav>
@@ -50,6 +50,7 @@
     <main class="main">
       <header class="topbar">
         <div>
+          <span id="sidebarToggleDock"></span>
           <p class="eyebrow">v2 正式雲端版</p>
           <h2 id="viewTitle">總覽</h2>
         </div>
@@ -371,7 +372,7 @@
     <form method="dialog" class="modal">
       <div class="modal-head">
         <h3 id="itemDialogTitle">新增材料</h3>
-        <button value="cancel" class="icon-btn" aria-label="關閉">×</button>
+        <button type="button" data-close-item-dialog class="icon-btn" aria-label="關閉">×</button>
       </div>
       <div class="form-section">
         <h4>基本資料</h4>
@@ -405,19 +406,25 @@
         <label class="wide">備註<textarea id="editNote"></textarea></label>
         </div>
       </div>
+      <div id="itemDiscardPrompt" class="inline-actions hidden" role="group" aria-label="未儲存的變更">
+        <span>有尚未儲存的變更，要捨棄嗎？</span>
+        <button id="keepEditingItem" type="button" class="ghost">繼續編輯</button>
+        <button id="discardItemChanges" type="button" class="danger">捨棄變更</button>
+      </div>
       <menu>
         <button id="deleteItemBtn" type="button" class="danger">刪除材料</button>
-        <button value="cancel" class="ghost">取消</button>
-        <button id="saveItemBtn" type="button" class="primary">儲存</button>
+        <button type="button" data-close-item-dialog class="ghost">取消</button>
+        <button id="saveItemBtn" type="submit" class="primary">儲存</button>
       </menu>
     </form>
   </dialog>
   <datalist id="itemOptions"></datalist>
+  <div id="materialSaveNotice" class="material-save-notice" role="status"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
   <script src="data.js"></script>
-  <script src="app.js?v=material-detail-3"></script>
+  <script src="app.js?v=sidebar-collapse-3"></script>
 </body>
 </html>

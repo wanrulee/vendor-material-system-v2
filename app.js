@@ -91,7 +91,16 @@ function bindEvents() {
     openItemDialog();
   });
   $("dashboardNewItemBtn").addEventListener("click", () => openItemDialog());
-  $("saveItemBtn").addEventListener("click", saveItemFromDialog);
+  $("saveItemBtn").form.addEventListener("submit", saveItemFromDialog);
+  $("itemDialog").querySelectorAll("[data-close-item-dialog]").forEach((button) => {
+    button.addEventListener("click", requestCloseItemDialog);
+  });
+  $("itemDialog").addEventListener("cancel", (event) => {
+    event.preventDefault();
+    requestCloseItemDialog();
+  });
+  $("keepEditingItem").addEventListener("click", keepEditingItem);
+  $("discardItemChanges").addEventListener("click", () => $("itemDialog").close());
   $("deleteItemBtn").addEventListener("click", deleteEditingItem);
   $("editSupplier").addEventListener("change", () => {
     toggleCustomSupplierField();
@@ -164,6 +173,7 @@ function bindEvents() {
       if (state.user) focusViewStart(activeView);
     });
   }
+  $("sidebarToggle").addEventListener("click", () => setSidebarExpanded($("appSidebar").hidden));
   document.querySelectorAll(".nav-item").forEach((btn) => btn.addEventListener("click", () => openViewFromNavigation(btn.dataset.view)));
   document.querySelectorAll("[data-view-link]").forEach((btn) => btn.addEventListener("click", () => openViewFromNavigation(btn.dataset.viewLink)));
 }
@@ -391,6 +401,20 @@ function switchView(view) {
   $("newItemBtn").textContent = view === "suppliers" ? "新增廠商" : "新增材料";
   renderForView(view);
   if (ENABLE_ERP_CURSOR) focusViewStart(view);
+}
+
+function setSidebarExpanded(expanded) {
+  const toggle = $("sidebarToggle");
+  const destination = expanded ? $("appSidebar").querySelector(".brand") : $("sidebarToggleDock");
+  destination.append(toggle);
+  $("appSidebar").hidden = !expanded;
+  $("appShell").classList.toggle("sidebar-collapsed", !expanded);
+  $("sidebarToggle").setAttribute("aria-expanded", String(expanded));
+  const label = expanded ? "收起選單" : "展開選單";
+  $("sidebarToggle").textContent = expanded ? "−" : "＋";
+  $("sidebarToggle").setAttribute("aria-label", label);
+  $("sidebarToggle").title = label;
+  toggle.focus({ preventScroll: true });
 }
 
 function openViewFromNavigation(view) {
@@ -724,7 +748,7 @@ function searchResultScore(item, query) {
   return 4;
 }
 
-function renderItemsAtCurrentScroll() {
+function renderItemsAtCurrentScroll(render = renderItems) {
   const view = $("itemsView");
   const selectors = ["#itemTableWrap", ".material-group-list", ".product-chip-row", ".search-result-table-wrap", ".category-scroll-list", ".wire-comparison-table-wrap"];
   const tables = [...view.querySelectorAll(".erp-table-wrap")].map((table) => [table.scrollLeft, table.scrollTop]);
@@ -735,7 +759,7 @@ function renderItemsAtCurrentScroll() {
   const page = [window.scrollX, window.scrollY];
   const main = view.closest(".main");
   const mainPosition = [main?.scrollLeft || 0, main?.scrollTop || 0];
-  renderItems();
+  render();
   view.querySelectorAll(".erp-table-wrap").forEach((table, index) => {
     const [left, top] = tables[index] || [0, 0];
     table.scrollTo({ left, top, behavior: "instant" });
@@ -799,14 +823,18 @@ function renderItems() {
     $("productFilter").value = "";
     renderProductFilter();
     selectedItemId = null;
-    renderItems();
+    renderItemsAtCurrentScroll();
   }));
+  bindCategoryRename();
   document.querySelectorAll("[data-pick-product]").forEach((button) => button.addEventListener("click", () => {
     $("productFilter").value = button.dataset.pickProduct;
     selectedItemId = null;
     renderItems();
   }));
   document.querySelectorAll("[data-edit]").forEach((b) => b.addEventListener("click", () => openItemDialog(b.dataset.edit)));
+  document.querySelectorAll("[data-copy-material]").forEach((button) => {
+    button.addEventListener("click", () => copyMaterialDetails(button));
+  });
   document.querySelectorAll("[data-move]").forEach((b) => b.addEventListener("click", () => moveItemOrder(b.dataset.move, Number(b.dataset.direction))));
   document.querySelectorAll("[data-clear-search]").forEach((b) => b.addEventListener("click", () => {
     $("itemSearch").value = "";
@@ -852,13 +880,35 @@ function renderGlobalSearchResults(items) {
   `;
 }
 
+function highlightMaterialMatch(value, query) {
+  const chars = Array.from(String(value ?? ""));
+  let searchable = "";
+  const offsets = [];
+  chars.forEach((char, index) => {
+    const normalized = compactSearchText(char);
+    searchable += normalized;
+    for (let i = 0; i < normalized.length; i += 1) offsets.push(index);
+  });
+  const marked = new Set();
+  const terms = new Set([compactSearchText(query), ...normalizeSearchText(query).split(" ")]);
+  for (const term of terms) {
+    if (!term) continue;
+    for (let i = searchable.indexOf(term); i !== -1; i = searchable.indexOf(term, i + term.length)) {
+      for (let j = offsets[i]; j <= offsets[i + term.length - 1]; j += 1) marked.add(j);
+    }
+  }
+  return chars.map((char, i) => (marked.has(i) && !marked.has(i - 1) ? "<mark>" : "")
+    + esc(char) + (marked.has(i) && !marked.has(i + 1) ? "</mark>" : "")).join("");
+}
+
 function renderSearchResultRows(items) {
+  const highlight = (value) => highlightMaterialMatch(value, $("itemSearch").value);
   return items.map((item) => `
     <tr class="${item.id === selectedItemId ? "selected" : ""}" data-select-item="${item.id}" tabindex="0" aria-selected="${item.id === selectedItemId ? "true" : "false"}">
-      <td>${esc(item.supplier)}</td>
-      <td>${esc(item.category)}</td>
-      <td>${esc(item.product)}</td>
-      <td class="erp-spec">${esc(item.spec || "未填規格")}</td>
+      <td>${highlight(item.supplier)}</td>
+      <td>${highlight(item.category)}</td>
+      <td>${highlight(item.product)}${item.materialCode ? `<br><small class="muted">${highlight(item.materialCode)}</small>` : ""}</td>
+      <td class="erp-spec">${highlight(item.spec || "未填規格")}</td>
       <td class="price-cell">${priceValue(item.latestPrice) || `<span class="muted">未填</span>`}</td>
       <td><button class="small-btn" data-edit="${item.id}" type="button">編輯</button></td>
     </tr>
@@ -964,7 +1014,7 @@ function bindSupplierFolders() {
   });
   document.querySelectorAll("[data-supplier-drop]").forEach((folder) => {
     folder.addEventListener("dragover", (event) => {
-      if (!draggedSupplier) return;
+      if (!draggedSupplier || USE_CLOUD) return;
       event.preventDefault();
       event.dataTransfer.dropEffect = "move";
       folder.classList.add("supplier-drop-active");
@@ -1069,13 +1119,26 @@ function renderSupplierWorkspace(items, canSort) {
           </div>
           <span>點選一筆查看右側詳細資料</span>
         </div>
+        ${activeCategory ? `
+          <div class="inline-actions">
+            <button class="ghost" type="button" data-open-category-rename>編輯品類</button>
+            ${activeProduct ? '<button class="ghost" type="button" data-open-product-rename>編輯材料名稱</button>' : ""}
+          </div>` : ""}
+        ${state.user ? `
+          <form class="inline-actions hidden" data-category-rename>
+            <label>新名稱<input name="newName" required></label>
+            <span class="muted" data-rename-impact></span>
+            <button class="primary" type="submit">儲存名稱</button>
+            <button class="ghost" type="button" data-cancel-category-rename>取消</button>
+            <span role="status"></span>
+          </form>` : ""}
         ${products.length ? `
           <div class="product-chip-row">
             <button class="product-chip ${activeProduct ? "" : "active"}" data-pick-product="" type="button">全部材料</button>
             ${products.map((product) => `<button class="product-chip ${product.name === activeProduct ? "active" : ""}" data-pick-product="${esc(product.name)}" type="button">${esc(product.name || "未填材料名稱")} <span>${product.count}</span></button>`).join("")}
           </div>
         ` : ""}
-        <div class="material-group-list">${renderMaterialGroups(items, canSort)}</div>
+        <div class="material-group-list">${renderMaterialGroups(items, canSort, !activeCategory)}</div>
       </section>
       <aside class="erp-detail-panel">
         ${renderErpDetail(selected)}
@@ -1084,7 +1147,102 @@ function renderSupplierWorkspace(items, canSort) {
   `;
 }
 
-function renderMaterialGroups(items, canSort) {
+function bindCategoryRename() {
+  const view = $("itemsView");
+  const form = view.querySelector("[data-category-rename]");
+  if (!form) return;
+  const input = form.querySelector("input");
+  const status = form.querySelector("[role=status]");
+  let renameProduct = false;
+  let trigger;
+  let category;
+  let previous;
+  const show = (button) => {
+    renameProduct = button.hasAttribute("data-open-product-rename");
+    trigger = button;
+    category = button.dataset.renameCategory ?? $("categoryFilter").value;
+    previous = renameProduct ? (button.dataset.renameProduct ?? $("productFilter").value) : category;
+    input.value = previous;
+    const supplier = $("supplierFilter").value;
+    const count = state.items.filter((item) => item.supplier === supplier && item.category === category
+      && (!renameProduct || item.product === previous)).length;
+    form.querySelector("[data-rename-impact]").textContent =
+      `將更新 ${count} 筆材料的${renameProduct ? "材料名稱" : "品類名稱"}，規格與價格不變。`;
+    status.textContent = "";
+    const groupHead = button.closest(".material-group-head");
+    if (groupHead) groupHead.after(form);
+    form.classList.remove("hidden");
+    input.select();
+  };
+  view.querySelectorAll("[data-open-category-rename], [data-open-product-rename]").forEach((button) => {
+    button.addEventListener("click", () => show(button));
+  });
+  form.querySelector("[data-cancel-category-rename]").addEventListener("click", () => {
+    form.reset();
+    status.textContent = "";
+    form.classList.add("hidden");
+    trigger.focus();
+  });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const supplier = $("supplierFilter").value;
+    const next = input.value.trim();
+    if (!supplier || !previous || !next || next === previous) {
+      status.textContent = "請輸入不同的新名稱。";
+      return;
+    }
+    if (renameProduct) {
+      const matches = (item) => item.supplier === supplier && item.category === category;
+      if (state.items.some((item) => matches(item) && item.product === next)) {
+        status.textContent = "這個品類已使用此材料名稱。";
+        return;
+      }
+      if (!await saveMaterialGroupName({ supplier, category, previous, next, renameProduct }, form, status)) return;
+      renderProductFilter();
+      if (!trigger.hasAttribute("data-rename-category")) $("productFilter").value = next;
+      renderItemsAtCurrentScroll();
+      return;
+    }
+    if (categoryNamesForSupplier(supplier).includes(next)) {
+      status.textContent = "這間廠商已使用此品類名稱。";
+      return;
+    }
+    if (!await saveMaterialGroupName({ supplier, category, previous, next, renameProduct }, form, status)) return;
+    renderCategoryFilter();
+    if (!trigger.hasAttribute("data-rename-category")) $("categoryFilter").value = next;
+    renderProductFilter();
+    renderItemsAtCurrentScroll();
+  });
+}
+
+async function saveMaterialGroupName({ supplier, category, previous, next, renameProduct }, form, status) {
+  const field = renameProduct ? "product" : "category";
+  const matches = (item) => item.supplier === supplier && item.category === category && item[field] === previous;
+  if (!USE_CLOUD) {
+    state.items = state.items.map((item) => matches(item) ? { ...item, [field]: next } : item);
+    saveLocalData();
+    return true;
+  }
+  const submit = form.querySelector('[type="submit"]');
+  if (submit.disabled) return false;
+  submit.disabled = true;
+  try {
+    let query = db.from("materials").update({ [field]: next }).eq("supplier_name", supplier).eq("category", category);
+    if (renameProduct) query = query.eq("product", previous);
+    const { data, error } = await query.select("id");
+    if (error || !data?.length) throw new Error(error?.message || "找不到可更新的材料，請重新整理再試。");
+    const ids = new Set(data.map((row) => row.id));
+    state.items = state.items.map((item) => ids.has(item.id) ? { ...item, [field]: next } : item);
+    return true;
+  } catch (error) {
+    status.textContent = error.message;
+    return false;
+  } finally {
+    submit.disabled = false;
+  }
+}
+
+function renderMaterialGroups(items, canSort, showRename = false) {
   if (!items.length) return `<div class="empty-card muted">目前沒有資料</div>`;
   const groups = groupItemsByCategoryProduct(items);
   return groups.map((group) => `
@@ -1095,6 +1253,10 @@ function renderMaterialGroups(items, canSort) {
           <strong>${esc(group.product || "未填材料名稱")}</strong>
         </div>
         <small>${group.items.length} 筆規格</small>
+        ${showRename ? `<div class="inline-actions">
+          ${group.category ? `<button class="ghost" type="button" data-open-category-rename data-rename-category="${esc(group.category)}">編輯品類</button>` : ""}
+          ${group.product ? `<button class="ghost" type="button" data-open-product-rename data-rename-category="${esc(group.category)}" data-rename-product="${esc(group.product)}">編輯材料名稱</button>` : ""}
+        </div>` : ""}
       </div>
       <div class="erp-table-wrap compact-table">
         <table class="erp-table material-spec-table">
@@ -1696,6 +1858,27 @@ function cssEscape(value) {
   return String(value || "").replace(/["\\]/g, "\\$&");
 }
 
+async function copyMaterialDetails(button) {
+  const item = itemById(button.dataset.copyMaterial);
+  if (!item) return;
+  const status = button.parentElement.querySelector("[role=status]");
+  const fields = [
+    ["廠商", item.supplier],
+    ["材料名稱", item.product],
+    ["材料編號", item.materialCode],
+    ["規格", item.spec || "未填"],
+    ["單位", item.unit || "未填"],
+    ["最新單價", item.latestPrice == null || item.latestPrice === "" ? "未填" : money(item.latestPrice)],
+    ["價格日期", item.sourceDate || "未填"],
+  ];
+  try {
+    await navigator.clipboard.writeText(fields.filter(([, value]) => value).map(([label, value]) => `${label}：${value}`).join("\n"));
+    status.textContent = "已複製";
+  } catch {
+    status.textContent = "無法複製，請確認瀏覽器的剪貼簿權限。";
+  }
+}
+
 function renderErpDetail(item) {
   if (!item) return `<div class="muted">請先選擇材料</div>`;
   return `
@@ -1721,6 +1904,10 @@ function renderErpDetail(item) {
     </dl>
     ${renderWireSupplierComparison(item)}
     <button class="primary detail-edit-btn" data-edit="${item.id}">編輯這筆材料</button>
+    <div class="inline-actions">
+      <button type="button" class="ghost" data-copy-material="${esc(item.id)}">複製材料資訊</button>
+      <span class="muted" role="status"></span>
+    </div>
   `;
 }
 
@@ -1788,14 +1975,13 @@ function renderWireSupplierComparison(item) {
       ${supplierCount > 1 ? `
         <div class="wire-comparison-table-wrap">
           <table class="wire-comparison-table">
-            <thead><tr><th>廠商</th><th>品牌</th><th>規格</th><th>最新單價</th><th>價格日期</th><th>最高價格</th><th></th></tr></thead>
+            <thead><tr><th>廠商</th><th>品牌</th><th>規格</th><th>最新單價／價格日期</th><th>最高價格</th><th></th></tr></thead>
             <tbody>${matches.map((row) => `
               <tr class="comparison-row ${row.id === item.id ? "current" : ""}" data-comparison-item="${esc(row.id)}" tabindex="0">
                 <td>${esc(row.supplier)}</td>
                 <td>${esc(wireBrand(row.note))}</td>
                 <td>${esc(row.spec || "未填")}</td>
-                <td class="price-cell">${priceValue(row.latestPrice)}</td>
-                <td>${esc(row.sourceDate || "未填")}</td>
+                <td class="price-cell">${priceValue(row.latestPrice)}<small class="wire-comparison-date">${esc(row.sourceDate || "日期未填")}</small></td>
                 <td class="price-cell">${priceValue(row.highestPrice)}</td>
                 <td><span class="comparison-view-btn">查看</span></td>
               </tr>`).join("")}</tbody>
@@ -1979,7 +2165,44 @@ function renderSuppliers() {
   restoreKeyboardCursor();
 }
 
+let materialSaveNoticeTimer;
+function showMaterialSaved() {
+  const notice = $("materialSaveNotice");
+  clearTimeout(materialSaveNoticeTimer);
+  notice.textContent = "已儲存";
+  materialSaveNoticeTimer = setTimeout(() => { notice.textContent = ""; }, 3000);
+}
+
+let initialItemFormValues = "";
+let itemDialogReturnFocus;
+
+function itemFormValues() {
+  return JSON.stringify([...$("itemDialog").querySelectorAll("input:not([type=hidden]), select, textarea")]
+    .filter((field) => field.getClientRects().length)
+    .map((field) => [field.id, field.value]));
+}
+
+function keepEditingItem() {
+  $("itemDiscardPrompt").classList.add("hidden");
+  itemDialogReturnFocus?.focus({ preventScroll: true });
+}
+
+function requestCloseItemDialog() {
+  if (itemFormValues() === initialItemFormValues) {
+    $("itemDialog").close();
+    return;
+  }
+  if (!$("itemDiscardPrompt").classList.contains("hidden")) {
+    keepEditingItem();
+    return;
+  }
+  itemDialogReturnFocus = document.activeElement;
+  $("itemDiscardPrompt").classList.remove("hidden");
+  $("keepEditingItem").focus();
+}
+
 function openItemDialog(itemId = null) {
+  $("materialSaveNotice").textContent = "";
   editingItemId = itemId;
   const contextSupplier = activeView === "items" ? $("supplierFilter").value : "";
   const contextCategory = activeView === "items" ? $("categoryFilter").value : "";
@@ -2005,7 +2228,9 @@ function openItemDialog(itemId = null) {
   $("editHighestDate").value = item.highestPriceDate || "";
   $("editNote").value = item.note || "";
   $("deleteItemBtn").style.display = itemId && isAdmin() ? "inline-block" : "none";
+  $("itemDiscardPrompt").classList.add("hidden");
   $("itemDialog").showModal();
+  initialItemFormValues = itemFormValues();
 }
 
 async function saveItemFromDialog(event) {
@@ -2065,6 +2290,15 @@ async function saveItemFromDialog(event) {
     state.items.sort(compareImportedOrder);
     saveLocalData();
     $("itemDialog").close();
+    showMaterialSaved();
+    if (targetItemId && activeView === "items") {
+      if (comparisonDetailItemId !== targetItemId) {
+        selectedItemId = targetItemId;
+        comparisonDetailItemId = null;
+      }
+      renderItemsAtCurrentScroll(refreshAll);
+      return;
+    }
     refreshAll();
     switchView("items");
     return;
@@ -2075,6 +2309,16 @@ async function saveItemFromDialog(event) {
   if (result.error) return throwError(result.error);
   await insertHistory(result.data.id, targetItemId ? "update" : "insert", oldItem ? toDbMaterial(oldItem) : null, result.data);
   $("itemDialog").close();
+  showMaterialSaved();
+  if (targetItemId && activeView === "items") {
+    state.items = state.items.map((row) => row.id === targetItemId ? fromDbMaterial(result.data) : row).sort(compareImportedOrder);
+    if (comparisonDetailItemId !== targetItemId) {
+      selectedItemId = targetItemId;
+      comparisonDetailItemId = null;
+    }
+    renderItemsAtCurrentScroll(refreshAll);
+    return;
+  }
   await loadCloudData();
   switchView("items");
 }
